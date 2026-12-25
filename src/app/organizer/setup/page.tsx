@@ -67,7 +67,12 @@ export default function OrganizerSetupPage() {
     try {
       editTeam(teamId, { name });
     } catch (e) {
-      setTeamError(e instanceof Error ? e.message : "اسم الفريق مستخدم مسبقًا");
+      const message = e instanceof Error ? e.message : "";
+      setTeamError(
+        message.includes("already exists")
+          ? "هذا الاسم مستخدم بالفعل، اختر اسمًا آخر."
+          : "تعذر تعديل اسم الفريق."
+      );
     }
   };
 
@@ -82,7 +87,12 @@ export default function OrganizerSetupPage() {
       // stage intro and lets the organizer skip or replay it.
       router.push("/organizer/control");
     } catch (e) {
-      setTeamError(e instanceof Error ? e.message : "تعذر بدء اللعبة");
+      const message = e instanceof Error ? e.message : "";
+      setTeamError(
+        message.includes("must have a name") || message.includes("At least one team")
+          ? "يرجى إدخال اسم لكل فريق قبل المتابعة."
+          : "تعذر بدء اللعبة."
+      );
     }
   };
 

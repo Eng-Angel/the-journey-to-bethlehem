@@ -84,36 +84,45 @@ export function useGameState(
 ) {
   const autoFlow = options?.autoFlow ?? false;
 
-  // Initialize from localStorage so a refresh never loses the game (confirmed spec).
-  const [session, setSession] = useState<GameSession | null>(() => {
-    if (typeof window === "undefined") return null;
-    return loadSessionFromStorage();
-  });
+  // Start from null on both server and client so hydration always matches;
+  // the saved session (or a fresh one) is loaded right after mount.
+  const [session, setSession] = useState<GameSession | null>(null);
   const initialInputRef = useRef(initialInput);
+  const sessionRef = useRef<GameSession | null>(null);
 
-  // A fresh launch (no saved session) gets a default session on the client.
-  // Deferred to a task so timestamps/random ids are never evaluated during
-  // static prerender, which Next.js cacheComponents forbids.
+  // Keep the ref in sync with every state update (including cross-tab sync).
   useEffect(() => {
-    if (session) return;
-    const timer = setTimeout(() => {
-      setSession((prev) => prev ?? createSession(initialInputRef.current ?? {}));
-    }, 0);
-    return () => clearTimeout(timer);
+    sessionRef.current = session;
   }, [session]);
 
-  const set = useCallback(
-    (updater: (prev: GameSession) => GameSession) => {
-      setSession((prev) => {
-        if (!prev) return prev;
-        const next = updater(prev);
-        if (next === prev) return prev;
-        saveSessionToStorage(next);
-        return next;
-      });
-    },
-    []
-  );
+  // Restore the saved session so a refresh never loses the game. If there is
+  // no saved session, create a fresh default one. Deferred to a task so
+  // timestamps/random ids are never evaluated during static prerender, which
+  // Next.js cacheComponents forbids, and so the first client render matches
+  // the server HTML.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (sessionRef.current) return;
+      const stored = loadSessionFromStorage();
+      const next = stored ?? createSession(initialInputRef.current ?? {});
+      sessionRef.current = next;
+      setSession(next);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Apply commands synchronously against the latest session so validation
+  // errors (e.g. duplicate team name, missing team names) throw to the caller
+  // and can be shown in the UI instead of crashing React's render phase.
+  const set = useCallback((updater: (prev: GameSession) => GameSession) => {
+    const prev = sessionRef.current;
+    if (!prev) return;
+    const next = updater(prev);
+    if (next === prev) return;
+    sessionRef.current = next;
+    saveSessionToStorage(next);
+    setSession(next);
+  }, []);
 
   // Periodic re-render while a timer is running so countdown displays and
   // countdown sounds stay live (remainingSeconds is derived from timerEndsAt).
@@ -133,7 +142,9 @@ export function useGameState(
       try {
         const snapshot: GameSnapshot = JSON.parse(event.newValue ?? "null");
         if (snapshot?.session) {
-          setSession(normalizeSession(snapshot.session));
+          const next = normalizeSession(snapshot.session);
+          sessionRef.current = next;
+          setSession(next);
         }
       } catch {
         // Ignore malformed storage events
